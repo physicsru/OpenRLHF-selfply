@@ -50,7 +50,14 @@ class AgentExecutorBase(ABC):
 
             # Initialize with reset function
             initial_states = {"observation": prompt, "label": label}
-            reset_result = await agent_instance.reset.remote(initial_states)
+            reset_kwargs = {}
+            # Pass game-specific rounds if provided via env
+            if "KUHN_MAX_ROUNDS" in os.environ:
+                try:
+                    reset_kwargs["max_rounds"] = int(os.environ["KUHN_MAX_ROUNDS"])
+                except ValueError:
+                    pass
+            reset_result = await agent_instance.reset.remote(initial_states, **reset_kwargs)
             observation_text = reset_result["observation"]
 
             # Tokenize the initial observation

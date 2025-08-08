@@ -1,5 +1,6 @@
 import argparse
 from datetime import datetime
+import os
 
 import ray
 from ray.util.placement_group import placement_group
@@ -66,7 +67,7 @@ def train(args):
             args.enable_prefix_caching,
             args.enforce_eager,
             max_len,
-            pg if args.colocate_all_models and not args.async_train else None,
+            pg if args.colocate_all_models else None,
             args.vllm_gpu_memory_utilization,
             args.vllm_enable_sleep,
             LLMRayActor,
@@ -152,7 +153,7 @@ def train(args):
         eval_split=args.eval_split,
         # generate kwargs
         do_sample=True,
-        prompt_max_len=args.prompt_max_len,
+        prompt_max_len=args.prompt_max_len if not args.agent_func_path else 0,
         max_new_tokens=args.generate_max_len,
         max_length=args.max_len,
         temperature=args.temperature,
@@ -459,6 +460,9 @@ if __name__ == "__main__":
     # ModelScope parameters
     parser.add_argument("--use_ms", action="store_true", default=False)
 
+    # Agent-specific options
+    parser.add_argument("--agent_env_rounds", type=int, default=10, help="Number of rounds per Kuhn Poker match for agent env")
+
     args = parser.parse_args()
 
     # Validate arguments
@@ -556,5 +560,9 @@ if __name__ == "__main__":
 
         # Patch hub to download models from modelscope to speed up.
         patch_hub()
+
+    # Propagate agent env rounds to agent via env var
+    if getattr(args, "agent_env_rounds", None) is not None:
+        os.environ["KUHN_MAX_ROUNDS"] = str(args.agent_env_rounds)
 
     train(args)

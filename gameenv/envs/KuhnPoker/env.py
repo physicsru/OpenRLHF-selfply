@@ -1,21 +1,22 @@
 import re, random
 from typing import Tuple, Dict, Any, Optional
 
-import textarena as ta
-from textarena.envs.KuhnPoker.renderer import create_board_str
+import gameenv as ga
+from gameenv.envs.KuhnPoker.renderer import create_board_str
 
 
-class KuhnPokerEnv(ta.Env):
+class KuhnPokerEnv(ga.Env):
     def __init__(self, max_rounds: int = 1):
         super().__init__()
         self.ante = 1
         self.max_rounds = max_rounds
         self.deck = [0, 1, 2]  # 0=J, 1=Q, 2=K
         self.legal_action_tree = {"check": {"check": "showdown", "bet": {"fold": "loser", "call": "showdown"}}, "bet": {"fold": "loser", "call": "showdown"}}
+        self.state = None
 
     def get_board_str(self): return create_board_str(self.state.game_state)
     def reset(self, num_players: int, seed: Optional[int] = None):
-        self.state = ta.TwoPlayerState(num_players=num_players, seed=seed)
+        self.state = ga.TwoPlayerState(num_players=num_players, seed=seed)
         game_state = {"pot": None, "player_chips": {0: 0, 1: 0}, "current_round": 0, "starting_player": 0}
         self.state.reset(game_state=game_state, player_prompt_function=self._prompt)
         self._init_round() # Initialize the first round
@@ -44,10 +45,10 @@ class KuhnPokerEnv(ta.Env):
 
         for player_id in range(2):
             message = f"### Starting round {self.state.game_state['current_round']} out of {self.max_rounds} rounds. Your card is: '{self._rank_to_str(self.state.game_state['player_cards'][player_id])}'"
-            self.state.add_observation(message=message, to_id=player_id, observation_type=ta.ObservationType.GAME_MESSAGE)
+            self.state.add_observation(message=message, to_id=player_id, observation_type=ga.ObservationType.GAME_MESSAGE)
             if player_id == starting_player:
                 message = f"Your available actions are: " + ', '.join(f"'[{k}]'" for k in self.state.game_state["current_legal_action_tree"].keys())
-            self.state.add_observation(to_id=player_id, message=message, observation_type=ta.ObservationType.GAME_BOARD)
+            self.state.add_observation(to_id=player_id, message=message, observation_type=ga.ObservationType.GAME_BOARD)
 
     def _prompt(self, player_id: int, game_state: Dict[str, Any]) -> str:
         return (
@@ -66,7 +67,7 @@ class KuhnPokerEnv(ta.Env):
         )
     def step(self, action: str) -> Tuple[bool, Dict[str, Any]]:
         rotate_player = True
-        self.state.add_observation(from_id=self.state.current_player_id, message=action, observation_type=ta.ObservationType.PLAYER_ACTION)
+        self.state.add_observation(from_id=self.state.current_player_id, message=action, observation_type=ga.ObservationType.PLAYER_ACTION)
         match = re.compile(r"\[(Check|Bet|Fold|Call)\]", re.IGNORECASE).search(action.strip()) # Regular expression to capture valid actions: e.g. [Check], [Bet], [Fold], [Call]
         if not match: # Invalid action
             self.state.set_invalid_move(reason="Action must be [Check], [Bet], [Call], or [Fold].")
@@ -79,7 +80,7 @@ class KuhnPokerEnv(ta.Env):
             return self.state.step()
 
         # execute move
-        self.state.add_observation(message=f"Player {self.state.current_player_id}, submitted move: '[{move}]'.", observation_type=ta.ObservationType.GAME_ACTION_DESCRIPTION)
+        self.state.add_observation(message=f"Player {self.state.current_player_id}, submitted move: '[{move}]'.", observation_type=ga.ObservationType.GAME_ACTION_DESCRIPTION)
         self.state.game_state["current_legal_action_tree"] = self.state.game_state["current_legal_action_tree"][move]
         # check if round loser / showdown
         if self.state.game_state["current_legal_action_tree"] == "loser":
@@ -88,13 +89,13 @@ class KuhnPokerEnv(ta.Env):
             self._handle_showdown(); rotate_player=False
         else: # show valid next actions
             legal_actions = ', '.join([f"'[{k}]'" for k in self.state.game_state["current_legal_action_tree"].keys()])
-            self.state.add_observation(to_id=1-self.state.current_player_id, message=f"Your available actions are: {legal_actions}", observation_type=ta.ObservationType.GAME_BOARD)
+            self.state.add_observation(to_id=1-self.state.current_player_id, message=f"Your available actions are: {legal_actions}", observation_type=ga.ObservationType.GAME_BOARD)
         return self.state.step(rotate_player=rotate_player)
 
     def _set_round_winner(self, player_id: int, reason: str):
         self.state.game_state["player_chips"][player_id] += self.state.game_state["pot"]
         reason += f" Current scores: Player 0: '{self.state.game_state['player_chips'][0]}'; Player 1: '{self.state.game_state['player_chips'][1]}'"
-        self.state.add_observation(message=reason, observation_type=ta.ObservationType.GAME_MESSAGE) # initialize the next cound
+        self.state.add_observation(message=reason, observation_type=ga.ObservationType.GAME_MESSAGE) # initialize the next cound
         self._init_round() # start next round
 
     def _rank_to_str(self, rank: int) -> str:

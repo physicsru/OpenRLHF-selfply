@@ -1,10 +1,10 @@
 import random, copy
 from typing import List, Dict, Tuple, Any, Optional, Callable
 
-import textarena as ta
+from gameenv.core import State, ObservationType
 
 
-class SinglePlayerState(ta.State):
+class SinglePlayerState(State):
     def __init__(self, num_players: int, seed: Optional[int]=None, max_turns: Optional[int]=None, error_allowance: Optional[int]=1):
         """
         Initialize the SinglePlayerState object.
@@ -47,7 +47,7 @@ class SinglePlayerState(ta.State):
         if self.error_allowance > self.error_count:
             self.error_count += 1 # increment error count
             self.made_invalid_move = True
-            self.add_observation(message=f"You attempted an invalid move. Reason: {reason} Please resubmit a valid move and remember to follow the game rules to avoid penalties.", observation_type=ta.ObservationType.GAME_ADMIN)
+            self.add_observation(message=f"You attempted an invalid move. Reason: {reason} Please resubmit a valid move and remember to follow the game rules to avoid penalties.", observation_type=ObservationType.GAME_ADMIN)
         else:
             self.rewards = {0: reward}
             self.game_info[0]["reason"] = f"Invalid Move: {reason}"
@@ -55,7 +55,7 @@ class SinglePlayerState(ta.State):
             self.done = True
 
 
-class TwoPlayerState(ta.State):
+class TwoPlayerState(State):
     def __init__(self, num_players: int, seed: Optional[int]=None, max_turns: Optional[int]=None, error_allowance: Optional[int]=1):
         """
         Initialize the SinglePlayerState object.
@@ -121,14 +121,32 @@ class TwoPlayerState(ta.State):
         if self.error_allowance > self.error_count:
             self.error_count += 1 # increment error count
             self.made_invalid_move = True
-            self.add_observation(to_id=self.current_player_id, message=f"Player {self.current_player_id} attempted an invalid move. Reason: {reason} Please resubmit a valid move and remember to follow the game rules to avoid penalties.", observation_type=ta.ObservationType.GAME_ADMIN)
+            self.add_observation(to_id=self.current_player_id, message=f"Player {self.current_player_id} attempted an invalid move. Reason: {reason} Please resubmit a valid move and remember to follow the game rules to avoid penalties.", observation_type=ObservationType.GAME_ADMIN)
         else:
             self.rewards = {self.current_player_id: -1, 1-self.current_player_id: 1}
             for pid in range(2): self.game_info[pid]["reason"] = reason
             self.game_info[self.current_player_id]["invalid_move"] = True
             self.done = True
+    
+    def is_done(self):
+        return self.done
+    
+    def get_winner(self):
+        if not self.done or not self.rewards:
+            return None
+        for pid, reward in self.rewards.items():
+            if reward > 0:
+                return pid
+        return None
+    
+    def get_full_observation(self, player_id: int):
+        observations = []
+        for obs in self.observations.get(player_id, []):
+            from_id, message, obs_type = obs
+            observations.append(f"{obs_type.name}: {message}")
+        return "\n".join(observations)
 
-class FFAMultiPlayerState(ta.State):
+class FFAMultiPlayerState(State):
     def __init__(self, num_players: int, seed: Optional[int]=None, max_turns: Optional[int]=None, error_allowance: Optional[int]=1):
         """
         Initialize the SinglePlayerState object.
@@ -222,7 +240,7 @@ class FFAMultiPlayerState(ta.State):
         self.made_invalid_move = True
         if self.error_allowance > self.error_count:
             self.error_count += 1
-            self.add_observation(to_id=self.current_player_id, message=f"Player {self.current_player_id} attempted an invalid move. Reason: {reason} Please resubmit a valid move and remember to follow the game rules to avoid penalties.", observation_type=ta.ObservationType.GAME_ADMIN)
+            self.add_observation(to_id=self.current_player_id, message=f"Player {self.current_player_id} attempted an invalid move. Reason: {reason} Please resubmit a valid move and remember to follow the game rules to avoid penalties.", observation_type=ObservationType.GAME_ADMIN)
             return False
         else:
             self.elimination_order.append(self.current_player_id)
@@ -231,7 +249,7 @@ class FFAMultiPlayerState(ta.State):
             return True
 
 
-class TeamMultiPlayerState(ta.State):
+class TeamMultiPlayerState(State):
     def __init__(self, num_players: int, seed: Optional[int]=None, max_turns: Optional[int]=None, error_allowance: Optional[int]=1):
         """
         Initialize the TeamMultiPlayerState object.
@@ -285,7 +303,7 @@ class TeamMultiPlayerState(ta.State):
         self.made_invalid_move = True
         if self.error_allowance > self.error_count:
             self.error_count += 1
-            self.add_observation(to_id=self.current_player_id, message=f"Player {self.current_player_id} attempted an invalid move. Reason: {reason} Please resubmit a valid move and remember to follow the game rules to avoid penalties.", observation_type=ta.ObservationType.GAME_ADMIN)
+            self.add_observation(to_id=self.current_player_id, message=f"Player {self.current_player_id} attempted an invalid move. Reason: {reason} Please resubmit a valid move and remember to follow the game rules to avoid penalties.", observation_type=ObservationType.GAME_ADMIN)
             return False
         else: # player made repeated invalid moves. Up to the environment how this should be handled
             self.game_info[self.current_player_id]["invalid_move"] = True
@@ -293,7 +311,7 @@ class TeamMultiPlayerState(ta.State):
 
 
 
-class MinimalMultiPlayerState(ta.State):
+class MinimalMultiPlayerState(State):
     def __init__(self, num_players: int, seed: Optional[int]=None, max_turns: Optional[int]=None, error_allowance: Optional[int]=1):
         """
         Initialize the SinglePlayerState object.
@@ -350,7 +368,7 @@ class MinimalMultiPlayerState(ta.State):
         self.made_invalid_move = True
         if self.error_allowance > self.error_count:
             self.error_count += 1
-            self.add_observation(to_id=self.current_player_id, message=f"Player {self.current_player_id} attempted an invalid move. Reason: {reason} Please resubmit a valid move and remember to follow the game rules to avoid penalties.", observation_type=ta.ObservationType.GAME_ADMIN)
+            self.add_observation(to_id=self.current_player_id, message=f"Player {self.current_player_id} attempted an invalid move. Reason: {reason} Please resubmit a valid move and remember to follow the game rules to avoid penalties.", observation_type=ObservationType.GAME_ADMIN)
             return False
         else:
             # self.elimination_order.append(self.current_player_id)

@@ -310,18 +310,24 @@ class BasePPOTrainer(ABC):
         strategy = self.strategy
 
         # prepare datasets
-        train_data = blending_datasets(
-            args.prompt_data,
-            args.prompt_data_probs,
-            strategy,
-            args.seed,
-            max_count=args.max_samples,
-            dataset_split=self.prompt_split,
-        )
+        if args.prompt_data:
+            train_data = blending_datasets(
+                args.prompt_data,
+                args.prompt_data_probs,
+                strategy,
+                args.seed,
+                max_count=args.max_samples,
+                dataset_split=self.prompt_split,
+            )
 
-        # Create train dataset
-        train_data = train_data.select(range(min(args.max_samples, len(train_data))))
-        prompts_dataset = PromptDataset(train_data, self.tokenizer, strategy, input_template=args.input_template)
+            # Create train dataset
+            train_data = train_data.select(range(min(args.max_samples, len(train_data))))
+            prompts_dataset = PromptDataset(train_data, self.tokenizer, strategy, input_template=args.input_template)
+        else:
+            prompts_dataset = PromptDataset(
+                [{"input": "dummy"}] * 100000, self.tokenizer, strategy, input_template=args.input_template
+            )
+
         prompts_dataloader = strategy.setup_dataloader(
             prompts_dataset,
             args.vllm_generate_batch_size,

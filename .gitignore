@@ -149,3 +149,8 @@ core
 *jianh*
 *test_scripts*
 */checkpoint/*
+checkpoint*
+wandb*
+*selfply.o*
+*sft.o985862
+*.sh
