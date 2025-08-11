@@ -25,9 +25,13 @@ class KuhnPokerEnv(ga.Env):
         self.state.game_state["current_round"] += 1
         if self.state.game_state["current_round"] > self.max_rounds: # check if game is complete
             # determine winner 
-            if self.state.game_state["player_chips"][0] > self.state.game_state["player_chips"][1]: self.state.set_winner(player_id=0, reason=f"Player 0 won by having more chips at the end of all {self.max_rounds} rounds.")
-            elif self.state.game_state["player_chips"][0] < self.state.game_state["player_chips"][1]: self.state.set_winner(player_id=1, reason=f"Player 1 won by having more chips at the end of all {self.max_rounds} rounds.")
-            else: self.state.set_draw(reason=f"At the end of {self.max_rounds} rounds, both players had the same number of chips.")
+            if self.state.game_state["player_chips"][0] > self.state.game_state["player_chips"][1]: 
+                self.state.set_winner(player_id=0, reason=f"Player 0 won by having more chips at the end of all {self.max_rounds} rounds.")
+            elif self.state.game_state["player_chips"][0] < self.state.game_state["player_chips"][1]: 
+                self.state.set_winner(player_id=1, reason=f"Player 1 won by having more chips at the end of all {self.max_rounds} rounds.")
+            else: 
+                self.state.set_draw(reason=f"At the end of {self.max_rounds} rounds, both players had the same number of chips.")
+            return  # Exit early when game is complete
 
         random.shuffle(self.deck) # shuffle the deck 
         self.state.game_state["player_cards"] = {0: self.deck[0], 1: self.deck[1]} # assign player cards
@@ -60,10 +64,14 @@ class KuhnPokerEnv(ga.Env):
             f"- Game continues for {self.max_rounds} rounds\n"
             f"- The player with the most chips after all rounds wins\n\n"
             f"Action Rules:\n"
-            f"- '[check]': Pass without betting (only if no bet is on the table)\n"
-            f"- '[bet]': Add 1 chip to the pot (only if no bet is on the table)\n"
-            f"- '[call]': Match an opponent's bet by adding 1 chip to the pot\n"
-            f"- '[fold]': Surrender your hand and let your opponent win the pot\n"
+            f"- '[Check]': Pass without betting (only if no bet is on the table)\n"
+            f"- '[Bet]': Add 1 chip to the pot (only if no bet is on the table)\n"
+            f"- '[Call]': Match an opponent's bet by adding 1 chip to the pot\n"
+            f"- '[Fold]': Surrender your hand and let your opponent win the pot\n\n"
+            f"Response Format:\n"
+            f"Think about your strategy using <think>your reasoning here</think> tags.\n"
+            f"Then provide your final action using <answer>[Action]</answer> tags.\n"
+            f"For example: <think>I have a King which is high, so I should bet to maximize winnings.</think><answer>[Bet]</answer>\n"
         )
     def step(self, action: str) -> Tuple[bool, Dict[str, Any]]:
         rotate_player = True

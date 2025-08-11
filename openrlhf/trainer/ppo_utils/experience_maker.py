@@ -438,6 +438,11 @@ class RemoteExperienceMaker(ABC):
         self.remote_rm_url = self.args.remote_rm_url
         self.remote_reward_model = remote_reward_model
         self.tokenizer = tokenizer
+        
+        # EMA baseline for dr_grpo_ema and grpo_ema
+        self.ema_baseline = None
+        self.ema_variance = None  # For grpo_ema std calculation
+        self.ema_decay = getattr(strategy.args, 'ema_decay', 0.99)  # Default decay factor
 
     def split_rollout_samples(self, rollout_samples):
         for i, sample in enumerate(rollout_samples):
@@ -708,6 +713,38 @@ class RemoteExperienceMaker(ABC):
             # REINFORCE++-baseline and Dr. GRPO removed the `/std` in GRPO as `/ std` is not needed in RL variance reduction theory.
             # And `k3 KL` has a larger variance than `k1 KL` under a categorical distribution.
             rewards = rewards - rewards.mean(-1, keepdim=True)
+        elif args.advantage_estimator == "dr_grpo_ema":
+            # EMA-based Dr. GRPO for single sample per prompt scenarios
+            current_rewards = rewards.flatten()
+            current_mean = current_rewards.mean().item()
+            
+            # Update EMA baseline
+            if self.ema_baseline is None:
+                self.ema_baseline = current_mean
+            else:
+                self.ema_baseline = self.ema_decay * self.ema_baseline + (1 - self.ema_decay) * current_mean
+            
+            # Apply EMA baseline subtraction
+            rewards = rewards - self.ema_baseline
+            print(f"[DEBUG] DR-GRPO-EMA Baseline: {self.ema_baseline:.4f}, Current Mean: {current_mean:.4f}, Adj Rewards: {rewards.flatten()[:5].tolist()}")
+        elif args.advantage_estimator == "grpo_ema":
+            # EMA-based GRPO with both mean and std normalization for single sample per prompt scenarios
+            current_rewards = rewards.flatten()
+            current_mean = current_rewards.mean().item()
+            current_var = current_rewards.var().item()
+            
+            # Update EMA baseline and variance
+            if self.ema_baseline is None:
+                self.ema_baseline = current_mean
+                self.ema_variance = current_var
+            else:
+                self.ema_baseline = self.ema_decay * self.ema_baseline + (1 - self.ema_decay) * current_mean
+                self.ema_variance = self.ema_decay * self.ema_variance + (1 - self.ema_decay) * current_var
+            
+            # Apply EMA baseline subtraction and std normalization
+            ema_std = (self.ema_variance + 1e-9) ** 0.5  # Add epsilon for numerical stability
+            rewards = (rewards - self.ema_baseline) / ema_std
+            print(f"[DEBUG] GRPO-EMA Baseline: {self.ema_baseline:.4f}, EMA Std: {ema_std:.4f}, Current Mean: {current_mean:.4f}, Adj Rewards: {rewards.flatten()[:5].tolist()}")
         elif args.advantage_estimator == "group_norm":
             rewards = (rewards - rewards.mean(-1, keepdim=True)) / (rewards.std(-1, keepdim=True) + 1e-9)
 
@@ -731,12 +768,14 @@ class RemoteExperienceMaker(ABC):
                     args.gamma,
                     args.lambd,
                 )
-            elif self.advantage_estimator in ["reinforce", "rloo", "reinforce_baseline", "group_norm", "dr_grpo"]:
+            elif self.advantage_estimator in ["reinforce", "rloo", "reinforce_baseline", "group_norm", "dr_grpo", "dr_grpo_ema", "grpo_ema"]:
                 if args.gamma != 1.0 and self.advantage_estimator in [
                     "rloo",
                     "reinforce_baseline",
                     "group_norm",
                     "dr_grpo",
+                    "dr_grpo_ema",
+                    "grpo_ema",
                 ]:
                     logger.warning("gamma is set to 1.0 for rloo, reinforce_baseline, and group_norm")
                     args.gamma = 1.0

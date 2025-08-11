@@ -8,7 +8,7 @@ from gameenv.envs.KuhnPoker.env import KuhnPokerEnv
 class AgentInstance(AgentInstanceBase):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        rounds = int(os.getenv("KUHN_MAX_ROUNDS", str(kwargs.get("max_rounds", 10))))
+        rounds = int(os.getenv("KUHN_MAX_ROUNDS", str(kwargs.get("max_rounds", 2))))
         self.game = KuhnPokerEnv(max_rounds=rounds)
         self.game.reset(num_players=2)
 
@@ -23,9 +23,33 @@ class AgentInstance(AgentInstanceBase):
 
     async def step(self, states: dict, **kwargs) -> Dict[str, Any]:
         action_text = states["action_text"]
+        
+        # Extract action from <answer> tags
+        import re
+        answer_match = re.search(r"<answer>\s*(.*?)\s*</answer>", action_text, re.IGNORECASE | re.DOTALL)
+        if answer_match:
+            extracted_action = answer_match.group(1).strip()
+        else:
+            # Fallback: try to find bracketed actions
+            bracket_match = re.search(r"\[(Check|Bet|Fold|Call)\]", action_text, re.IGNORECASE)
+            if bracket_match:
+                extracted_action = f"[{bracket_match.group(1).capitalize()}]"
+            else:
+                extracted_action = "[Check]"
 
         # Current player acts
-        self.game.step(action_text)
+        try:
+            self.game.step(extracted_action)
+        except Exception as e:
+            print(f"[DEBUG] ERROR: Action '{extracted_action}' failed: {e}")
+            return {
+                "rewards": torch.tensor(0.0),
+                "scores": torch.tensor(0.0),
+                "environment_feedback": f"Invalid action: {extracted_action}. Valid actions: [Check], [Bet], [Call], [Fold]. Use <answer>[Action]</answer> format.",
+                "done": False,
+                "sampling_params": states.get("sampling_params", None),
+                "extra_logs": {},
+            }
 
         # Check if the game is over
         done = self.game.state.is_done()
@@ -40,6 +64,8 @@ class AgentInstance(AgentInstanceBase):
             winner_id = self.game.state.get_winner()
             if winner_id is not None:
                 reward_tensor = torch.tensor(1.0) if winner_id == 0 else torch.tensor(-1.0)
+                print(f"[DEBUG] GAME COMPLETE! Winner: {winner_id}, Reward: {reward_tensor.item()}")
+        # Only print continuing games occasionally to reduce spam
 
         return {
             "rewards": reward_tensor,

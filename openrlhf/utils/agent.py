@@ -82,6 +82,11 @@ class AgentExecutorBase(ABC):
                 request_output = await self.generate(current_obs_tokens, sampling_params)
                 action_tokens = request_output.outputs[0].token_ids
                 action_text = request_output.outputs[0].text
+                # Suppress verbose agent output to reduce log spam
+                # print(f"[DEBUG] agent output: {action_text}")
+                # Minimal debug - only print first few characters and step
+                if step_idx == 0:  # Only print first step to reduce spam
+                    print(f"[DEBUG] Step {step_idx}: Action generated, length: {len(action_text)} chars")
 
                 # Record action range in token space
                 action_start = len(current_obs_tokens)
@@ -97,21 +102,24 @@ class AgentExecutorBase(ABC):
                 }
                 step_result = await agent_instance.step.remote(states)
 
-                total_reward += step_result["rewards"].item()
+                step_reward = step_result["rewards"].item()
+                total_reward += step_reward
                 final_scores = step_result.get("scores", total_reward)
                 environment_feedback_text = step_result["environment_feedback"]
                 done = step_result["done"]
                 extra_logs = step_result.get("extra_logs", {})
+                
+                # Only print when something important happens
+                if step_reward != 0 or done:
+                    print(f"[DEBUG] Step {step_idx}: Reward: {step_reward}, Total: {total_reward}, Done: {done}")
 
-                # Concatenate observation, action, and environment_feedback, then tokenize
+                # Concatenate observation, action, and environment_feedback, then re-tokenize consistently
                 observation_text = observation_text + action_text + environment_feedback_text
-                current_obs_tokens = (
-                    current_obs_tokens
-                    + action_tokens
-                    + self.hf_tokenizer(environment_feedback_text, add_special_tokens=False, return_tensors="pt")[
-                        "input_ids"
-                    ][0].tolist()
-                )
+                current_obs_tokens = self.hf_tokenizer(
+                    observation_text, 
+                    add_special_tokens=False, 
+                    return_tensors="pt"
+                )["input_ids"][0].tolist()
 
                 # Get sampling params from the environment step
                 if step_result.get("sampling_params", None):
@@ -123,6 +131,10 @@ class AgentExecutorBase(ABC):
             ray.kill(agent_instance)
 
             # Store the final response when agent execution is complete
+            # Only print if there was a non-zero reward
+            if total_reward != 0:
+                print(f"[DEBUG] EPISODE COMPLETE: Total reward: {total_reward}, Actions: {len(action_ranges)}")
+            
             final_response = {
                 "prompt": prompt,
                 "label": label,

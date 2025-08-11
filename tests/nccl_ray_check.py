@@ -33,6 +33,7 @@ class NcclWorker:
             return sock.getsockname()[1]
 
     def init_pg(self, master_addr: str, master_port: int, world_size: int, rank: int, backend: str = "nccl") -> str:
+        import datetime
         import torch
         import torch.distributed as dist
 
@@ -49,6 +50,7 @@ class NcclWorker:
             init_method=f"tcp://{master_addr}:{master_port}",
             world_size=world_size,
             rank=rank,
+            timeout=datetime.timedelta(seconds=180),
         )
         return f"rank {rank} initialized on {master_addr}:{master_port}"
 
@@ -79,14 +81,15 @@ class NcclWorker:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--num-workers", type=int, default=8)
+    parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument("--backend", type=str, default="nccl", choices=["nccl", "gloo"])  # gloo 可用于 CPU 冒烟
     parser.add_argument("--address", type=str, default=None, help="Ray cluster address, default local")
     args = parser.parse_args()
 
-    # Optional NIC hint for NCCL
-    os.environ.setdefault("NCCL_SOCKET_IFNAME", os.environ.get("NCCL_SOCKET_IFNAME", "^lo,docker"))
+    # Optional NIC hint for NCCL/GLOO
+    #os.environ.setdefault("NCCL_SOCKET_IFNAME", os.environ.get("NCCL_SOCKET_IFNAME", "^lo,docker"))
     os.environ.setdefault("NCCL_DEBUG", os.environ.get("NCCL_DEBUG", "INFO"))
+    #os.environ.setdefault("GLOO_SOCKET_IFNAME", os.environ.get("GLOO_SOCKET_IFNAME", os.environ["NCCL_SOCKET_IFNAME"]))
 
     ray.init(address=args.address)
 
@@ -104,19 +107,31 @@ def main():
     else:  # gloo on CPU
         workers = [NcclWorker.options(num_gpus=0).remote() for _ in range(args.num_workers)]
 
+    # Inspect worker placement
+    ips = ray.get([w.get_node_ip.remote() for w in workers])
+    unique_ips = sorted(set(ips))
+    print(f"Worker node IPs: {ips}")
+    print(f"Unique nodes: {unique_ips}")
+
     # Choose rank0 actor node IP作为 master_addr
-    rank0_ip = ray.get(workers[0].get_node_ip.remote())
+    rank0_ip = ips[0]
     # Pick the rendezvous port ON rank0's node
     port = ray.get(workers[0].pick_free_port_on_node.remote())
 
-    # Init PG: 先初始化 rank0，随后其他 rank
-    print(f"Initializing process group on {rank0_ip}:{port}, world_size={args.num_workers}, backend={args.backend}")
-    print(ray.get(workers[0].init_pg.remote(rank0_ip, port, args.num_workers, 0, args.backend)))
-    # Give rank0 a head start to bind store
-    time.sleep(1.0)
-    inits = [workers[r].init_pg.remote(rank0_ip, port, args.num_workers, r, args.backend) for r in range(1, args.num_workers)]
+    # If single-node, prefer loopback to avoid NIC/firewall oddities
+    master_addr = "127.0.0.1" if len(unique_ips) == 1 else rank0_ip
+
+    # Init PG: 并发初始化所有 rank，避免等待 rank0 完成导致死锁
+    print(f"Initializing process group on {master_addr}:{port}, world_size={args.num_workers}, backend={args.backend}")
+    init_refs = []
+    # schedule rank0 first to bind store, but DO NOT await
+    init_refs.append(workers[0].init_pg.remote(master_addr, port, args.num_workers, 0, args.backend))
+    time.sleep(0.5)
+    init_refs.extend(
+        [workers[r].init_pg.remote(master_addr, port, args.num_workers, r, args.backend) for r in range(1, args.num_workers)]
+    )
     print("Initialized:")
-    for s in ray.get(inits):
+    for s in ray.get(init_refs):
         print(" -", s)
 
     # Test broadcast
